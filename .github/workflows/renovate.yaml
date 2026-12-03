@@ -56,3 +56,9 @@ jobs:
         env:
           LOG_LEVEL: ${{ inputs.logLevel || 'info' }}
           RENOVATE_REPOSITORIES: ${{ github.repository }}
+          # Docker Hub answers 403 past page 10 of a tag listing (100 per page) for
+          # anonymous clients, and Renovate then drops every release date it fetched.
+          # Undated tags never pass minimumReleaseAge, so images with >1000 tags
+          # (traefik, python, itzg/minecraft-server) could never update or pin.
+          # Stopping at page 10 keeps the newest 1000 tags, dates included.
+          RENOVATE_DOCKER_MAX_PAGES: "10"
