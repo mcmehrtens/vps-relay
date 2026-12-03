@@ -368,13 +368,15 @@ security boundary. Settings that live in GitHub, not in this repo:
    - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
      bypass (nothing here uses tags).
 4. **Actions:** allow only selected actions, with **Require actions to be pinned
-   to a full-length commit SHA**. Allowlist exactly:
+   to a full-length commit SHA**. Allowlist exactly the `uses:` lines in the
+   workflows, which this prints:
 
-   ```text
-   actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-   actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-   renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38
+   ```sh
+   grep -rhoE 'uses: [^ ]+@[0-9a-f]{40}' .github/workflows | cut -d' ' -f2 | sort -u
    ```
+
+   For a `needs-allowlist` PR: add the PR's new SHA, re-run its CI
+   (`gh workflow run ci.yml --ref <branch>`), merge, then remove the old SHA.
 
    Workflow permissions: **Read repository contents**; leave **Allow GitHub
    Actions to create and approve pull requests** off. Fork PRs: **Require
