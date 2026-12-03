@@ -12,7 +12,7 @@ ACTIONLINT_IMAGE="rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0
 # zizmor's own image is on ghcr.io, which gives Renovate no release dates, so the
 # 3-day cooldown can't apply to it. Install the pinned PyPI release instead.
 # renovate: datasource=docker depName=python
-PYTHON_IMAGE="python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604"
+PYTHON_IMAGE="python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e"
 # renovate: datasource=pypi depName=zizmor
 ZIZMOR_VERSION="1.33.1"
 
