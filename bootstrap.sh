@@ -82,10 +82,11 @@ tailscale up \
 # (docker compose auto-loads .env in this directory for interpolation).
 docker compose up -d
 
-### Nightly self-update (systemd/vps-relay-autoupdate.timer) ###
-# 04:00 America/Chicago: apt full-upgrade, git pull, image pull + up, reboot if
-# needed. Same run as a manual ./update.sh.
-./systemd/install.sh
+### Host config: nightly self-update timer + needrestart (host/) ###
+# 04:00 America/Chicago: apt full-upgrade, git pull, restart services on
+# replaced libraries, image pull + up, reboot if needed. Same run as a manual
+# ./update.sh.
+./host/install.sh
 
 # disable `sshd` — admin is Tailscale SSH only from here; LISH is break-glass
 apt purge -y openssh-server

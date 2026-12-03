@@ -106,7 +106,7 @@ only, with LISH as break-glass.
 | ------------------------ | ----------------------------------------------------------------------------- |
 | `bootstrap.sh`           | Idempotent host setup: hardening, Docker, host TS, stack                      |
 | `update.sh`              | One-command maintenance: apt upgrade, image bumps, reboot if needed (see **Updates**); also run nightly by the timer |
-| `systemd/`               | Nightly 04:00 update timer + `install.sh` (run by `bootstrap.sh` and every update) |
+| `host/`                  | Host config: nightly 04:00 update timer, needrestart config, `install.sh` (run by `bootstrap.sh` and every update) |
 | `renovate.json`          | Dependency updates: 3-day cooldown, digest pins, automerge short of majors |
 | `.github/workflows/`     | `ci.yml` (gates every PR into `main`), `renovate.yaml` (self-hosted Renovate) |
 | `scripts/`               | `lint.sh` / `smoke.sh`: what CI runs (and the pre-push hook)               |
@@ -222,19 +222,32 @@ Everything. `main` is the desired state, and the box converges on it every night
 | Traefik / relay Tailscale images | Renovate PR → CI → automerge (major: waits for you) | next 04:00 run |
 | Debian packages, Docker engine, host Tailscale | `apt full-upgrade` in the nightly run | 04:00, every night |
 | Debian security updates | also `unattended-upgrades` (~06:00, never reboots) | daily |
+| Services on replaced libraries (glibc, OpenSSL, …): `tailscaled`, `containerd`, … | `needrestart -r a` in the nightly run | 04:00, only those affected |
 | Reboot (new kernel, `/run/reboot-required`) | the nightly run | 04:00, only if needed |
 | This repo (`git pull --ff-only`) | the nightly run | 04:00 |
 
-**The nightly run** is `systemd/vps-relay-autoupdate.timer` (04:00
+**The nightly run** is `host/vps-relay-autoupdate.timer` (04:00
 America/Chicago, installed by `bootstrap.sh`, so a re-roll keeps it). It pulls
 the repo, then runs `update.sh --spawn`: exactly the run `./update.sh` does by
-hand (apt full-upgrade + autoremove → git pull → reinstall the systemd units →
-`docker compose pull && up -d` → prune → reboot if needed), in the same
+hand (apt full-upgrade + autoremove → git pull → converge `host/` (timer units,
+needrestart) → needrestart → `docker compose pull && up -d` → prune → reboot if
+needed), in the same
 `vps-relay-update` unit, logging to the same `/var/log/vps-relay-update.log`.
 So a manual run and the nightly one can never overlap, and `./update.sh
 --status` / `--follow` report on either. Expect a minute or two of relay
 downtime most nights (container recreate, Docker or `tailscaled` restarts) and
 2–3 minutes on reboot nights.
+
+**needrestart** (`host/needrestart.conf`) closes the gap a library update
+leaves: the new glibc/OpenSSL is on disk, but running daemons keep the old copy
+mapped until restarted. Its apt hook only *lists* (so unattended-upgrades'
+morning run never restarts anything); the nightly run restarts the affected
+services at 04:00, skipping that step on nights it reboots anyway. It never
+restarts `docker` (upstream default: that would bounce the containers; the
+engine restarts on every docker-ce upgrade and reboot instead) or
+`vps-relay-*` (the update run itself). Containers carry their own libraries and
+are unaffected; their fixes come via image bumps. A library update that lands
+after 04:00, and a kernel, wait for the next night.
 
 The timer isn't `Persistent`: if the box was down at 04:00 it skips that night
 rather than rebooting at a random hour when it comes back.
@@ -252,7 +265,7 @@ lands on the box the night it's published. If that ever bites, hold it with
 
 `systemctl disable --now vps-relay-autoupdate.timer` on the box. The next manual
 `./update.sh` (or `bootstrap.sh`) turns it back on, because both reinstall the
-units; to keep it off, delete `systemd/` from the repo instead.
+units; to keep it off, delete the timer units from `host/` instead.
 
 ### Running it by hand
 
@@ -267,8 +280,8 @@ From a repo checkout on your laptop:
 
 It SSHes to `root@vps-relay` (override with `VPS_HOST=...`) and runs
 `/root/vps-relay/update.sh` there, which: `apt full-upgrade` + autoremove →
-`git pull --ff-only` → `docker compose pull && up -d` → `docker image prune -a` →
-reboot if `/run/reboot-required` exists or a newer kernel is installed.
+`git pull --ff-only` → `host/install.sh` → `needrestart -r a` →
+`docker compose pull && up -d` → `docker image prune -a` → reboot if `/run/reboot-required` exists or a newer kernel is installed.
 
 **Why it survives the SSH drop.** Admin SSH *is* `tailscaled`, and apt may
 upgrade it. When `tailscaled` restarts, every session drops and anything running

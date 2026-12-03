@@ -8,12 +8,14 @@
 #
 # What a run does, on the box, as root:
 #   1. apt full-upgrade: Debian, Docker engine, host Tailscale; autoremove
-#   2. git pull --ff-only, then docker compose pull + up -d (pinned image bumps)
-#   3. prune images no container uses (old pinned versions)
-#   4. reboot if a newer kernel / reboot-required is pending (unless --no-reboot)
+#   2. git pull --ff-only, then converge host config (host/install.sh)
+#   3. needrestart: restart services still using replaced libraries (skipped
+#      when this run is about to reboot anyway)
+#   4. docker compose pull + up -d (pinned image bumps), prune old images
+#   5. reboot if a newer kernel / reboot-required is pending (unless --no-reboot)
 #
 # The same run also happens unattended every night at 04:00 America/Chicago:
-# systemd/vps-relay-autoupdate.timer pulls the repo, then calls `update.sh
+# host/vps-relay-autoupdate.timer pulls the repo, then calls `update.sh
 # --spawn`, which starts the run in the background. --status and --follow work
 # for those runs too.
 #
@@ -236,8 +238,15 @@ run() {
     if ! git -C "$DIR" pull --ff-only; then
         log "WARNING: git pull failed -- continuing with the current checkout"
     fi
-    log "install systemd units (nightly update timer)"
-    "$DIR/systemd/install.sh"
+    log "converge host config (nightly timer, needrestart)"
+    "$DIR/host/install.sh"
+
+    if [[ $reboot -eq 1 ]] && reboot_needed; then
+        log "needrestart skipped: this run reboots at the end"
+    else
+        log "needrestart: restart services using replaced libraries (tailscaled restart drops SSH)"
+        needrestart -r a || log "WARNING: needrestart failed (exit $?) -- continuing"
+    fi
 
     log "docker compose pull + up"
     (cd "$DIR" && docker compose pull && docker compose up -d)
