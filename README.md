@@ -328,6 +328,11 @@ tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
   automerge: the Actions allowlist pins exact SHAs, so add the new SHAs first
   (the PR fails with `startup_failure` until you do), then remove the old ones
   after merging.
+- **You get an email only when a PR needs you.** `reviewers` requests your
+  review on every PR that won't merge itself (majors, Actions bumps), and on an
+  automerge PR only if its checks fail (Renovate's default for automerge PRs).
+  A review request is a *participating* notification, so with the GitHub
+  settings below it emails you, while PRs that merge themselves stay silent.
 - **Urgent CVE?** Don't wait for the cooldown: bump the tag (and digest) in
   `compose.yaml` on a branch, open a PR, merge it once `lint` + `smoke` pass
   (~2 min), then run `./update.sh`. Nobody can push to `main` directly, you
@@ -374,6 +379,14 @@ security boundary. Settings that live in GitHub, not in this repo:
    Workflow permissions: **Read repository contents**; leave **Allow GitHub
    Actions to create and approve pull requests** off. Fork PRs: **Require
    approval for all external contributors**.
+
+5. **Notifications** (your account, github.com/settings/notifications):
+   **Participating, @mentions and custom** → Email on (review requests);
+   **Actions** → Email, *failed workflows only* (scheduled `renovate` runs
+   email you when they fail, e.g. an expired app key); **Dependabot alerts** →
+   Email. On the repo's **Watch** menu pick **Participating and @mentions**
+   (not *All Activity*, which emails every self-merging PR) or **Custom** →
+   *Security alerts*.
 
 ## Manual bootstrap (on a live box)
 
