@@ -12,6 +12,11 @@
 #   3. prune images no container uses (old pinned versions)
 #   4. reboot if a newer kernel / reboot-required is pending (unless --no-reboot)
 #
+# The same run also happens unattended every night at 04:00 America/Chicago:
+# systemd/vps-relay-autoupdate.timer pulls the repo, then calls `update.sh
+# --spawn`, which starts the run in the background. --status and --follow work
+# for those runs too.
+#
 # Why it's shaped like this: admin access is Tailscale SSH, served by the very
 # tailscaled that apt may upgrade. Restarting tailscaled drops every SSH session
 # and can kill whatever runs inside it -- including a half-finished dpkg. So the
@@ -188,17 +193,23 @@ stream() {
     fi
 }
 
-start() {
+# Start a run in its own transient unit and return. Used directly by the nightly
+# timer (--spawn) and by start() below.
+spawn() {
     if systemctl is-active --quiet "$UNIT"; then
-        echo "an update is already running -- following it"
-    else
-        if [[ -f $LOG ]]; then mv -f "$LOG" "$LOG.prev"; fi
-        systemd-run --unit="$UNIT" --collect --quiet \
-            --setenv=HOME=/root \
-            -p StandardOutput="append:$LOG" -p StandardError="append:$LOG" \
-            "$SELF" --run "$@"
-        echo "started $UNIT -- it keeps running if this session drops (Ctrl-C only detaches)"
+        echo "an update is already running"
+        return 0
     fi
+    if [[ -f $LOG ]]; then mv -f "$LOG" "$LOG.prev"; fi
+    systemd-run --unit="$UNIT" --collect --quiet \
+        --setenv=HOME=/root \
+        -p StandardOutput="append:$LOG" -p StandardError="append:$LOG" \
+        "$SELF" --run "$@"
+    echo "started $UNIT -- it keeps running if this session drops (Ctrl-C only detaches)"
+}
+
+start() {
+    spawn "$@"
     stream
 }
 
@@ -225,6 +236,8 @@ run() {
     if ! git -C "$DIR" pull --ff-only; then
         log "WARNING: git pull failed -- continuing with the current checkout"
     fi
+    log "install systemd units (nightly update timer)"
+    "$DIR/systemd/install.sh"
 
     log "docker compose pull + up"
     (cd "$DIR" && docker compose pull && docker compose up -d)
@@ -263,12 +276,13 @@ reject() { echo "unexpected arguments: $*" >&2; usage >&2; exit 2; }
 cmd=${1:-}
 if [[ $# -gt 0 ]]; then shift; fi
 case $cmd in
-    --run | --start-stream | "" | --no-reboot)
+    --run | --spawn | --start-stream | "" | --no-reboot)
         for arg in "$@"; do [[ $arg == --no-reboot ]] || reject "$cmd" "$@"; done ;;
     *) [[ $# -eq 0 ]] || reject "$cmd" "$@" ;;
 esac
 case $cmd in
     --run) run "$@" ;;
+    --spawn) spawn "$@" ;; # nightly timer
     --start-stream) start "$@" ;; # laptop-side helpers
     --stream) stream ;;
     --status) status ;;

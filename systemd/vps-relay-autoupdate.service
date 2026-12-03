@@ -1,0 +1,15 @@
+[Unit]
+Description=Start the nightly vps-relay update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+WorkingDirectory=/root/vps-relay
+# Pull first so tonight's run uses the newest update.sh. A failed pull is not
+# fatal: the run pulls again and logs the warning.
+ExecStart=-/usr/bin/git -C /root/vps-relay pull --ff-only -q
+# Hands off to the same transient unit (vps-relay-update) that a manual
+# ./update.sh uses, so the two can never overlap and --status covers both.
+ExecStart=/root/vps-relay/update.sh --spawn
