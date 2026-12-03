@@ -316,7 +316,9 @@ tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
   (the PR fails with `startup_failure` until you do), then remove the old ones
   after merging.
 - **Urgent CVE?** Don't wait for the cooldown: bump the tag (and digest) in
-  `compose.yaml` by hand, push, and run `./update.sh`.
+  `compose.yaml` on a branch, open a PR, merge it once `lint` + `smoke` pass
+  (~2 min), then run `./update.sh`. Nobody can push to `main` directly, you
+  included.
 
 CI (`.github/workflows/ci.yml`) is what makes automerge safe: `lint` runs
 shellcheck, actionlint, zizmor and `docker compose config`; `smoke` pulls the
@@ -335,10 +337,18 @@ security boundary. Settings that live in GitHub, not in this repo:
 2. **General:** allow **squash merging** only; enable **Allow auto-merge** and
    **Automatically delete head branches**.
 3. **Ruleset `main`** (Settings → Rules → Rulesets), target the default branch,
-   bypass: **Repository admin** only (never the Renovate app):
+   **no bypass list at all** (not admins, never the Renovate app):
    - Restrict deletions; block force pushes
-   - Require a pull request before merging (0 approvals)
-   - Require status checks `lint` and `smoke` (source: GitHub Actions)
+   - Require linear history; require signed commits (squash merges are signed
+     by GitHub, so every commit on `main` shows as Verified)
+   - Require a pull request before merging: 0 approvals, dismiss stale
+     approvals, require conversation resolution, allowed merge method **squash**
+   - Require status checks `lint` and `smoke`, source **GitHub Actions** (so no
+     other app can post a passing status), and require branches to be up to
+     date (what merges is exactly what CI tested; Renovate rebases its
+     branches when they fall behind)
+   - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
+     bypass (nothing here uses tags).
 4. **Actions:** allow only selected actions, with **Require actions to be pinned
    to a full-length commit SHA**. Allowlist exactly:
 
