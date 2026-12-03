@@ -105,7 +105,11 @@ only, with LISH as break-glass.
 | File                     | Purpose                                                                       |
 | ------------------------ | ----------------------------------------------------------------------------- |
 | `bootstrap.sh`           | Idempotent host setup: hardening, Docker, host TS, stack                      |
-| `update.sh`              | One-command maintenance: apt upgrade, image bumps, reboot if needed (see **Updates**) |
+| `update.sh`              | One-command maintenance: apt upgrade, image bumps, reboot if needed (see **Updates**); also run nightly by the timer |
+| `systemd/`               | Nightly 04:00 update timer + `install.sh` (run by `bootstrap.sh` and every update) |
+| `renovate.json`          | Dependency updates: 3-day cooldown, digest pins, automerge short of majors |
+| `.github/workflows/`     | `ci.yml` (gates every PR into `main`), `renovate.yaml` (self-hosted Renovate) |
+| `scripts/`               | `lint.sh` / `smoke.sh`: what CI runs (and the pre-push hook)               |
 | `compose.yaml`           | Traefik + tagged Tailscale relay container                                    |
 | `traefik.yaml`           | Static config: `:25565` + `:443` entrypoints, file provider                   |
 | `traefik/minecraft.yaml` | Dynamic TCP router (Minecraft) → NAS traefik node `:25565`                    |
@@ -153,7 +157,8 @@ VPS public IP, all **DNS only (grey cloud)**. See **DNS** below.
 ### 4. This repo, public on GitHub
 
 `cloud-init.yaml` clones it by HTTPS. No secrets are committed, so public is
-fine. Update the clone URL in `cloud-init.yaml` to match.
+fine. Update the clone URL in `cloud-init.yaml` to match. The box deploys
+whatever is on `main` every night, so apply **One-time GitHub setup** below.
 
 ---
 
@@ -210,17 +215,46 @@ before the tailnet comes up, then steady state. Nothing to do.
 
 ### What's automatic
 
-| Component                         | Updated by                                       | Restart / reboot      |
-| --------------------------------- | ------------------------------------------------ | --------------------- |
-| Debian packages (stable + security) | `unattended-upgrades`, daily                   | **No auto-reboot**    |
-| Host Tailscale (`tailscaled`)     | Tailscale's own auto-update (`AutoUpdate.Apply`) | restarts `tailscaled` |
-| Docker engine (`docker-ce`, compose plugin) | **nothing**: third-party repo, not in the unattended origins | — |
-| Traefik / relay Tailscale images  | **nothing**: pinned in `compose.yaml`, bumped by commit | — |
+Everything. `main` is the desired state, and the box converges on it every night.
 
-So kernel updates get *installed* but never *booted*, and the Docker engine and
-container images only move when you act.
+| Component | Updated by | When it lands on the box |
+| --- | --- | --- |
+| Traefik / relay Tailscale images | Renovate PR → CI → automerge (major: waits for you) | next 04:00 run |
+| Debian packages, Docker engine, host Tailscale | `apt full-upgrade` in the nightly run | 04:00, every night |
+| Debian security updates | also `unattended-upgrades` (~06:00, never reboots) | daily |
+| Reboot (new kernel, `/run/reboot-required`) | the nightly run | 04:00, only if needed |
+| This repo (`git pull --ff-only`) | the nightly run | 04:00 |
 
-### The one command
+**The nightly run** is `systemd/vps-relay-autoupdate.timer` (04:00
+America/Chicago, installed by `bootstrap.sh`, so a re-roll keeps it). It pulls
+the repo, then runs `update.sh --spawn`: exactly the run `./update.sh` does by
+hand (apt full-upgrade + autoremove → git pull → reinstall the systemd units →
+`docker compose pull && up -d` → prune → reboot if needed), in the same
+`vps-relay-update` unit, logging to the same `/var/log/vps-relay-update.log`.
+So a manual run and the nightly one can never overlap, and `./update.sh
+--status` / `--follow` report on either. Expect a minute or two of relay
+downtime most nights (container recreate, Docker or `tailscaled` restarts) and
+2–3 minutes on reboot nights.
+
+The timer isn't `Persistent`: if the box was down at 04:00 it skips that night
+rather than rebooting at a random hour when it comes back.
+
+**Nothing tells you when a nightly run fails.** Check with `./update.sh
+--status` from the laptop (it prints the last run's result and a health check).
+A failed run leaves the box on its previous state; the next night retries.
+
+What does *not* wait 3 days or for review: Debian, Docker engine and host
+Tailscale packages come straight from their apt repos. A Docker engine major
+lands on the box the night it's published. If that ever bites, hold it with
+`apt-mark hold docker-ce docker-ce-cli` and say so here.
+
+### Turning it off
+
+`systemctl disable --now vps-relay-autoupdate.timer` on the box. The next manual
+`./update.sh` (or `bootstrap.sh`) turns it back on, because both reinstall the
+units; to keep it off, delete `systemd/` from the repo instead.
+
+### Running it by hand
 
 From a repo checkout on your laptop:
 
@@ -259,6 +293,74 @@ two, and a reboot takes about 2–3 minutes.
 
 Each start runs `git pull` on the box *before* launching, so the run always uses
 the script you just pushed.
+
+## Dependency updates (Renovate)
+
+Renovate is self-hosted (`.github/workflows/renovate.yaml`, hourly) and uses a
+GitHub App token, so its PRs trigger CI. `renovate.json` covers the images in
+`compose.yaml` (and dormant `mc-temp/compose.yaml`, grouped in one PR), the CI
+tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
+
+- **Nothing is adopted until it's 3 days old.** This only works where Renovate
+  gets a release date: Docker Hub (all the relay's images) and PyPI. Docker Hub
+  dates are the tag's *last push*, so a re-pushed tag (official images like
+  `traefik` are rebuilt when their base image changes) restarts the clock.
+- **Images are pinned by digest** (`traefik:v3.8.0@sha256:…`), so the box pulls
+  exactly the bytes CI tested. A re-pushed tag arrives as a `digest` PR.
+- **Patch, minor and digest** bumps automerge once CI (`lint`, `smoke`) is green.
+  The box picks them up at 04:00.
+- **Major** bumps (Traefik v4, Tailscale v2) open a PR labelled `needs-review`
+  and wait for you.
+- **GitHub Actions** come in one PR labelled `needs-allowlist` and never
+  automerge: the Actions allowlist pins exact SHAs, so add the new SHAs first
+  (the PR fails with `startup_failure` until you do), then remove the old ones
+  after merging.
+- **Urgent CVE?** Don't wait for the cooldown: bump the tag (and digest) in
+  `compose.yaml` on a branch, open a PR, merge it once `lint` + `smoke` pass
+  (~2 min), then run `./update.sh`. Nobody can push to `main` directly, you
+  included.
+
+CI (`.github/workflows/ci.yml`) is what makes automerge safe: `lint` runs
+shellcheck, actionlint, zizmor and `docker compose config`; `smoke` pulls the
+pinned images and boots Traefik with this repo's static + dynamic config, failing
+on any `ERR`. Run the same locally with `scripts/lint.sh` and `scripts/smoke.sh`,
+or enable the pre-push hook once per clone: `git config core.hooksPath .githooks`.
+
+## One-time GitHub setup
+
+`main` deploys itself to a box on the tailnet, so who can change `main` is the
+security boundary. Settings that live in GitHub, not in this repo:
+
+1. **Renovate app:** install the existing Renovate GitHub App on this repo
+   (keep the app on *Only select repositories*), and add `RENOVATE_CLIENT_ID`
+   and `RENOVATE_APP_PRIVATE_KEY` as Actions repository secrets.
+2. **General:** allow **squash merging** only; enable **Allow auto-merge** and
+   **Automatically delete head branches**.
+3. **Ruleset `main`** (Settings → Rules → Rulesets), target the default branch,
+   **no bypass list at all** (not admins, never the Renovate app):
+   - Restrict deletions; block force pushes
+   - Require linear history; require signed commits (squash merges are signed
+     by GitHub, so every commit on `main` shows as Verified)
+   - Require a pull request before merging: 0 approvals, dismiss stale
+     approvals, require conversation resolution, allowed merge method **squash**
+   - Require status checks `lint` and `smoke`, source **GitHub Actions** (so no
+     other app can post a passing status), and require branches to be up to
+     date (what merges is exactly what CI tested; Renovate rebases its
+     branches when they fall behind)
+   - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
+     bypass (nothing here uses tags).
+4. **Actions:** allow only selected actions, with **Require actions to be pinned
+   to a full-length commit SHA**. Allowlist exactly:
+
+   ```text
+   actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+   actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+   renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38
+   ```
+
+   Workflow permissions: **Read repository contents**; leave **Allow GitHub
+   Actions to create and approve pull requests** off. Fork PRs: **Require
+   approval for all external contributors**.
 
 ## Manual bootstrap (on a live box)
 

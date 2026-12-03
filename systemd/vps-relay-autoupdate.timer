@@ -1,0 +1,14 @@
+[Unit]
+Description=Nightly vps-relay update (04:00 America/Chicago)
+
+[Timer]
+# All of the night's disruption (Docker engine restart, container recreate,
+# tailscaled restart, reboot) lands in this one window.
+OnCalendar=*-*-* 04:00:00 America/Chicago
+AccuracySec=1min
+# Not Persistent: if the box was down at 04:00, don't run (and maybe reboot)
+# at whatever time it comes back. Tomorrow's run catches up.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

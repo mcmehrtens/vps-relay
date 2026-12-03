@@ -21,7 +21,8 @@ apt update && apt full-upgrade -y
 #      installed it, so this is a harmless no-op there.
 apt install -y ca-certificates curl git
 
-# automatic security updates, no auto-reboot
+# Security updates through the day. unattended-upgrades never reboots; the
+# nightly update timer (installed below) does, at 04:00, only when needed.
 apt install -y unattended-upgrades
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' \
     >/etc/apt/apt.conf.d/20auto-upgrades
@@ -80,6 +81,11 @@ tailscale up \
 # Idempotent: re-running converges the stack. Reads TS_AUTHKEY_RELAY from .env
 # (docker compose auto-loads .env in this directory for interpolation).
 docker compose up -d
+
+### Nightly self-update (systemd/vps-relay-autoupdate.timer) ###
+# 04:00 America/Chicago: apt full-upgrade, git pull, image pull + up, reboot if
+# needed. Same run as a manual ./update.sh.
+./systemd/install.sh
 
 # disable `sshd` — admin is Tailscale SSH only from here; LISH is break-glass
 apt purge -y openssh-server
