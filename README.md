@@ -323,7 +323,9 @@ tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
 - **Patch, minor and digest** bumps automerge once CI (`lint`, `smoke`) is green.
   The box picks them up at 04:00.
 - **Major** bumps (Traefik v4, Tailscale v2) open a PR labelled `needs-review`
-  and wait for you.
+  and wait for you. So do the calendar-versioned `itzg/*` images (mc-temp)
+  whenever the year *or month* changes (`2026.11.x` → `2026.12.0`); only their
+  patch bumps merge themselves.
 - **GitHub Actions** come in one PR labelled `needs-allowlist` and never
   automerge: the Actions allowlist pins exact SHAs, so add the new SHAs first
   (the PR fails with `startup_failure` until you do), then remove the old ones

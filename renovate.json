@@ -44,6 +44,14 @@
       "labels": ["dependencies", "major", "needs-review"]
     },
     {
+      "description": "itzg images are calendar-versioned (YEAR.MONTH.PATCH): Renovate reads a new month as a minor, which can carry breaking changes. Review it like a major; patches still ship on their own.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["itzg/**"],
+      "matchUpdateTypes": ["minor"],
+      "automerge": false,
+      "labels": ["dependencies", "needs-review"]
+    },
+    {
       "description": "All GitHub Actions bumps in one PR. Never automerged: the repo's Actions allowlist pins exact SHAs, so each bump needs its new SHAs allowlisted first (the PR fails with startup_failure until then).",
       "matchManagers": ["github-actions"],
       "groupName": "github actions",
