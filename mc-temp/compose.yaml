@@ -42,7 +42,7 @@ services:
     tty: true
 
   backup:
-    image: itzg/mc-backup:2026.12.0@sha256:a5a96293373e8b45de0279fee3e1c64faa01f07fc6963d2dd9ce27168da62ce2
+    image: itzg/mc-backup:2026.12.1@sha256:8296a723d855b6c96194820fe383086cedc63ba6f2ee8c214f3899911115948f
     container_name: mc-backup
     depends_on:
       - minecraft
