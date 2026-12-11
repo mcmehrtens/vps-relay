@@ -375,8 +375,9 @@ security boundary. Settings that live in GitHub, not in this repo:
      other app can post a passing status), and require branches to be up to
      date (what merges is exactly what CI tested; Renovate rebases its
      branches when they fall behind)
-   - Require code scanning results: **CodeQL**, alerts and security alerts
-     threshold **All**
+   - No code scanning rule: CodeQL reports on PRs but doesn't gate merging.
+     Only what `scripts/lint.sh` and `scripts/smoke.sh` check (the same as the
+     pre-push hook) may block a merge, so a push that passes locally passes CI.
    - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
      bypass (nothing here uses tags).
 4. **Actions:** allow only selected actions, with **Require actions to be pinned
