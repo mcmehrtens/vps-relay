@@ -309,8 +309,11 @@ the script you just pushed.
 
 ## Dependency updates (Renovate)
 
-Renovate is self-hosted (`.github/workflows/renovate.yaml`, hourly) and uses a
-GitHub App token, so its PRs trigger CI. `renovate.json` covers the images in
+Renovate is self-hosted (`.github/workflows/renovate.yaml`, hourly and on every
+push to `main`) and uses a GitHub App token, so its PRs trigger CI. The push
+trigger matters because `main` requires PR branches to be up to date: each
+automerge leaves the other open PRs behind, and the rerun rebases them so they
+merge one after another instead of one per scheduled run. `renovate.json` covers the images in
 `compose.yaml` (and dormant `mc-temp/compose.yaml`, grouped in one PR), the CI
 tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
 
