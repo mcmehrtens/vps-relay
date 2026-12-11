@@ -329,6 +329,8 @@ tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
   and wait for you. So do the calendar-versioned `itzg/*` images (mc-temp)
   whenever the year *or month* changes (`2026.11.x` → `2026.12.0`); only their
   patch bumps merge themselves.
+- **Security fixes** (GitHub and OSV.dev advisories) open a PR labelled
+  `security` that automerges, after the same 3-day wait.
 - **GitHub Actions** come in one PR labelled `needs-allowlist` and never
   automerge: the Actions allowlist pins exact SHAs, so add the new SHAs first
   (the PR fails with `startup_failure` until you do), then remove the old ones
@@ -357,8 +359,11 @@ security boundary. Settings that live in GitHub, not in this repo:
 1. **Renovate app:** install the existing Renovate GitHub App on this repo
    (keep the app on *Only select repositories*), and add `RENOVATE_CLIENT_ID`
    and `RENOVATE_APP_PRIVATE_KEY` as Actions repository secrets.
-2. **General:** allow **squash merging** only; enable **Allow auto-merge** and
-   **Automatically delete head branches**.
+2. **General:** allow **squash merging** only; enable **Allow auto-merge**,
+   **Always suggest updating pull request branches**, **Automatically delete head
+   branches**, **Require contributors to sign off on web-based commits** and
+   **immutable releases**. **Code security:** CodeQL default setup, *Extended*
+   query suite.
 3. **Ruleset `main`** (Settings → Rules → Rulesets), target the default branch,
    **no bypass list at all** (not admins, never the Renovate app):
    - Restrict deletions; block force pushes
@@ -370,6 +375,8 @@ security boundary. Settings that live in GitHub, not in this repo:
      other app can post a passing status), and require branches to be up to
      date (what merges is exactly what CI tested; Renovate rebases its
      branches when they fall behind)
+   - Require code scanning results: **CodeQL**, alerts and security alerts
+     threshold **All**
    - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
      bypass (nothing here uses tags).
 4. **Actions:** allow only selected actions, with **Require actions to be pinned
