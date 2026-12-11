@@ -5,12 +5,20 @@
     "helpers:pinGitHubActionDigests",
     "docker:pinDigests"
   ],
+  "timezone": "America/Chicago",
   "labels": ["dependencies"],
   "reviewers": ["mcmehrtens"],
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "prConcurrentLimit": 0,
   "prHourlyLimit": 0,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["dependencies", "security"],
+    "automerge": true,
+    "minimumReleaseAge": "3 days"
+  },
+  "osvVulnerabilityAlerts": true,
   "customManagers": [
     {
       "description": "CI tool images pinned in scripts (shellcheck, actionlint, python for zizmor).",
