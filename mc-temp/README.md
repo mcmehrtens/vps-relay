@@ -6,7 +6,9 @@ while the NAS was down, then came home. The Linode and the `mc-fw` firewall are
 deleted and the `mc-temp` ACL entries are removed; the relay's Minecraft route
 points at `100.102.3.49:25565` again. This directory is kept as the playbook
 for the next outage: `compose.yaml`, `cloud-init.yaml`, and `bootstrap.sh` are
-ready to use as-is — only the pinned versions and the auth key need a look.
+ready to use once the pinned versions are updated (step 0 below) and the auth
+key is checked. **Renovate doesn't update the images here**, so they go stale
+between outages.
 
 A disposable Linode that hosts the Minecraft server itself while the NAS is
 down. The public face doesn't change: `mc.mehrtens.com` still resolves to the
@@ -45,6 +47,10 @@ break-glass. RCON is never published; use `docker exec minecraft rcon-cli`.
 
 ### 0. Before the NAS goes down
 
+- Update `compose.yaml` here: set the `minecraft-server` image and `VERSION` to
+  what the NAS runs now (`apps/minecraft/compose.yaml` in `truenas-apps`), and
+  `mc-backup` to its latest release, both with their digests. Never go older than
+  the NAS: Paper refuses to open a world that a newer build has touched.
 - Stop the minecraft container; archive `/mnt/tank/apps/minecraft/data`
   (tar, so ownership survives); copy the archive to the Mac.
 - Capture `RCON_PASSWORD` from `/mnt/tank/apps/minecraft/.env` (optional — a
