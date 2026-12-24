@@ -107,7 +107,7 @@ only, with LISH as break-glass.
 | `bootstrap.sh`           | Idempotent host setup: hardening, Docker, host TS, stack                      |
 | `update.sh`              | One-command maintenance: apt upgrade, image bumps, reboot if needed (see **Updates**); also run nightly by the timer |
 | `host/`                  | Host config: nightly 04:00 update timer, needrestart config, `install.sh` (run by `bootstrap.sh` and every update) |
-| `renovate.json`          | Dependency updates: 3-day cooldown, digest pins, automerge short of majors |
+| `renovate.json`          | Dependency updates: 1-day cooldown, digest pins, automerge short of majors |
 | `.github/workflows/`     | `ci.yml` (gates every PR into `main`), `renovate.yaml` (self-hosted Renovate) |
 | `scripts/`               | `lint.sh` / `smoke.sh`: what CI runs (and the pre-push hook)               |
 | `compose.yaml`           | Traefik + tagged Tailscale relay container                                    |
@@ -256,7 +256,7 @@ rather than rebooting at a random hour when it comes back.
 --status` from the laptop (it prints the last run's result and a health check).
 A failed run leaves the box on its previous state; the next night retries.
 
-What does *not* wait 3 days or for review: Debian, Docker engine and host
+What does *not* wait a day or for review: Debian, Docker engine and host
 Tailscale packages come straight from their apt repos. A Docker engine major
 lands on the box the night it's published. If that ever bites, hold it with
 `apt-mark hold docker-ce docker-ce-cli` and say so here.
@@ -309,7 +309,7 @@ the script you just pushed.
 
 ## Dependency updates (Renovate)
 
-Renovate is self-hosted (`.github/workflows/renovate.yaml`, hourly and on every
+Renovate is self-hosted (`.github/workflows/renovate.yaml`, daily and on every
 push to `main`) and uses a GitHub App token, so its PRs trigger CI. The push
 trigger matters because `main` requires PR branches to be up to date: each
 automerge leaves the other open PRs behind, and the rerun rebases them so they
@@ -317,30 +317,36 @@ merge one after another instead of one per scheduled run. Renovate skips a
 rebase that wouldn't change the branch's files (a PR that already holds what
 just merged), which would leave that PR behind with its automerge blocked, so
 a step before Renovate puts the `rebase` label on every automerge PR that is
-behind and Renovate rebases it regardless. `renovate.json` covers the images in
-`compose.yaml` (and dormant `mc-temp/compose.yaml`, grouped in one PR), the CI
-tool images and zizmor version in `scripts/lint.sh`, and GitHub Actions:
+behind and Renovate rebases it regardless. The daily run is scheduled for 04:17
+Chicago time, but GitHub often starts it hours late. `renovate.json` covers the
+images in `compose.yaml`, the CI tool images and zizmor version in
+`scripts/lint.sh`, GitHub Actions and Renovate's own image. It leaves the dormant
+`mc-temp/compose.yaml` alone (its README says when to update that):
 
-- **Nothing is adopted until it's 3 days old.** This only works where Renovate
+- **Nothing is adopted until it's a day old.** The relay is on the public
+  internet, so patches matter more than extra caution. This only works where Renovate
   gets a release date: Docker Hub (all the relay's images) and PyPI. Docker Hub
   dates are the tag's *last push*, so a re-pushed tag (official images like
   `traefik` are rebuilt when their base image changes) restarts the clock.
 - **Images are pinned by digest** (`traefik:v3.8.0@sha256:…`), so the box pulls
   exactly the bytes CI tested. A re-pushed tag arrives as a `digest` PR.
-- **Patch, minor and digest** bumps automerge once CI (`lint`, `smoke`) is green.
-  The box picks them up at 04:00.
+- **GitHub Actions and Renovate itself wait 7 days.** They run with this repo's
+  secrets and nobody reviews their bumps, so the wait gives others time to spot a
+  malicious release.
+- **Patch, minor and digest** bumps of everything share **one PR**, which
+  automerges once CI (`lint`, `smoke`) is green. The box picks them up at 04:00.
+  An update that is still too young is left out of the PR; it doesn't hold the
+  others up.
 - **Major** bumps (Traefik v4, Tailscale v2) open a PR labelled `needs-review`
-  and wait for you. So do the calendar-versioned `itzg/*` images (mc-temp)
-  whenever the year *or month* changes (`2026.11.x` → `2026.12.0`); only their
-  patch bumps merge themselves.
+  and wait for you.
 - **Security fixes** (GitHub and OSV.dev advisories) open a PR labelled
-  `security` that automerges, after the same 3-day wait.
-- **GitHub Actions** come in one PR labelled `needs-allowlist` and never
-  automerge: the Actions allowlist pins exact SHAs, so add the new SHAs first
-  (the PR fails with `startup_failure` until you do), then remove the old ones
-  after merging.
+  `security` that automerges, after the same 1-day wait.
+- **An action's existing tag moving to another commit** waits for review. That is
+  how tag hijacks look, and the 7-day wait can't catch it (the tag is dated by its
+  original release). CI fails on it too: zizmor compares each pin with its version
+  comment. Find out why it moved before merging.
 - **You get an email only when a PR needs you.** `reviewers` requests your
-  review on every PR that won't merge itself (majors, Actions bumps), and on an
+  review on every PR that won't merge itself (such as majors), and on an
   automerge PR only if its checks fail (Renovate's default for automerge PRs).
   A review request is a *participating* notification, so with the GitHub
   settings below it emails you, while PRs that merge themselves stay silent.
@@ -385,15 +391,15 @@ security boundary. Settings that live in GitHub, not in this repo:
    - Plus a **ruleset `tags`**: all tags, creation/update/deletion blocked, no
      bypass (nothing here uses tags).
 4. **Actions:** allow only selected actions, with **Require actions to be pinned
-   to a full-length commit SHA**. Allowlist exactly the `uses:` lines in the
-   workflows, which this prints:
+   to a full-length commit SHA** (the workflows pin exact commits, so the list
+   only needs names). Allowlist exactly what this prints:
 
    ```sh
-   grep -rhoE 'uses: [^ ]+@[0-9a-f]{40}' .github/workflows | cut -d' ' -f2 | sort -u
+   grep -rhoE 'uses: [^ ]+@' .github/workflows | cut -d' ' -f2 | sort -u | sed 's/$/*/'
    ```
 
-   For a `needs-allowlist` PR: add the PR's new SHA, re-run its CI
-   (`gh workflow run ci.yml --ref <branch>`), merge, then remove the old SHA.
+   A PR that adds a new action ends in `startup_failure` until it's on the list:
+   add it, then re-run CI (`gh workflow run ci.yml --ref <branch>`).
 
    Workflow permissions: **Read repository contents**; leave **Allow GitHub
    Actions to create and approve pull requests** off. Fork PRs: **Require
