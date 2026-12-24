@@ -44,10 +44,24 @@
       "automerge": true
     },
     {
+      "description": "CI's own tools get a separate PR. A new linter version can find something new and fail CI, and that must not hold back the relay's patches.",
+      "matchFileNames": ["scripts/**"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "groupName": "CI tools"
+    },
+    {
       "description": "Major bumps always get a PR for a human to review.",
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "labels": ["dependencies", "major", "needs-review"]
+    },
+    {
+      "description": "Before 1.0, a minor may break things: review it like a major.",
+      "matchCurrentVersion": "/^v?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": "pre-1.0 minor updates",
+      "automerge": false,
+      "labels": ["dependencies", "needs-review"]
     },
     {
       "description": "GitHub Actions and Renovate itself run with this repo's secrets and nobody reviews their bumps, so give others a week to spot a malicious release. They still join the group above once they're old enough; updates that are too young are left out of it, not waited for.",

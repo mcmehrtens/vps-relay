@@ -336,9 +336,10 @@ images in `compose.yaml`, the CI tool images and zizmor version in
 - **Patch, minor and digest** bumps of everything share **one PR**, which
   automerges once CI (`lint`, `smoke`) is green. The box picks them up at 04:00.
   An update that is still too young is left out of the PR; it doesn't hold the
-  others up.
-- **Major** bumps (Traefik v4, Tailscale v2) open a PR labelled `needs-review`
-  and wait for you.
+  others up. The tools CI itself uses (`scripts/`) get their own PR, so a new
+  linter version that fails CI can't hold back the relay's patches.
+- **Major** bumps (Traefik v4, Tailscale v2) and **minors of anything before 1.0**
+  open a PR labelled `needs-review` and wait for you.
 - **Security fixes** (GitHub and OSV.dev advisories) open their own PR labelled
   `security`, after the same 1-day wait. It automerges unless it's a major.
 - **An action's existing tag moving to another commit** waits for review. That is
@@ -354,6 +355,12 @@ images in `compose.yaml`, the CI tool images and zizmor version in
   automerge PR only if its checks fail (Renovate's default for automerge PRs).
   A review request is a *participating* notification, so with the GitHub
   settings below it emails you, while PRs that merge themselves stay silent.
+- **Healthchecks.io tells you when Renovate stops.** After each successful run the
+  workflow pings the check `vps-relay-renovate` (period 1 day, grace 1 day, because
+  GitHub starts daily runs up to 22 h late). The check goes down after two days of
+  silence, or at once if a PR that should merge itself has been open for more than two
+  days. If no runs are failing, look at the repo's **Actions tab**: GitHub can block a
+  repo's workflows without telling anyone, and only that page shows it.
 - **Urgent CVE?** Don't wait for the cooldown: bump the tag (and digest) in
   `compose.yaml` on a branch, open a PR, merge it once `lint` + `smoke` pass
   (~2 min), then run `./update.sh`. Nobody can push to `main` directly, you
@@ -372,7 +379,8 @@ security boundary. Settings that live in GitHub, not in this repo:
 
 1. **Renovate app:** install the existing Renovate GitHub App on this repo
    (keep the app on *Only select repositories*), and add `RENOVATE_CLIENT_ID`
-   and `RENOVATE_APP_PRIVATE_KEY` as Actions repository secrets.
+   and `RENOVATE_APP_PRIVATE_KEY` as Actions repository secrets, plus
+   `HEALTHCHECKS_PING_KEY`, the Healthchecks.io project's ping key.
 2. **General:** allow **squash merging** only; enable **Allow auto-merge**,
    **Always suggest updating pull request branches**, **Automatically delete head
    branches**, **Require contributors to sign off on web-based commits** and
