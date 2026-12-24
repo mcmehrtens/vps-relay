@@ -164,12 +164,15 @@ whatever is on `main` every night, so apply **One-time GitHub setup** below.
 
 ## Secrets — `.env`
 
-Copy the example and fill in both keys:
+Copy the example and fill in the keys:
 
 ```
 cp .env.example .env
-# edit .env — paste the two tskey-auth-... values
+# edit .env — paste the two tskey-auth-... values and the ping key
 ```
+
+`HEALTHCHECKS_PING_KEY` is optional: the ping key of the Healthchecks.io project that
+watches the nightly run (see Updates).
 
 `.env` is gitignored. `docker compose` auto-loads it for `${TS_AUTHKEY_RELAY}`
 interpolation; `bootstrap.sh` sources it for `${TS_AUTHKEY_ADMIN}`.
@@ -178,7 +181,7 @@ interpolation; `bootstrap.sh` sources it for `${TS_AUTHKEY_ADMIN}`.
 
 ## Provision a fresh VPS (canonical workflow)
 
-1. Fill `cloud-init.yaml`: set the GitHub clone URL and paste both real keys
+1. Fill `cloud-init.yaml`: set the GitHub clone URL and paste the real keys
    into the `write_files` `.env` block. (This filled-in file holds secrets —
    keep it local, don't commit it.)
 2. Validate: `cloud-init schema --config-file cloud-init.yaml`
@@ -230,8 +233,8 @@ Everything. `main` is the desired state, and the box converges on it every night
 America/Chicago, installed by `bootstrap.sh`, so a re-roll keeps it). It pulls
 the repo, then runs `update.sh --spawn`: exactly the run `./update.sh` does by
 hand (apt full-upgrade + autoremove → git pull → converge `host/` (timer units,
-needrestart) → needrestart → `docker compose pull && up -d` → prune → reboot if
-needed), in the same
+needrestart) → needrestart → `docker compose pull && up -d`, with rollback → prune →
+reboot if needed), in the same
 `vps-relay-update` unit, logging to the same `/var/log/vps-relay-update.log`.
 So a manual run and the nightly one can never overlap, and `./update.sh
 --status` / `--follow` report on either. Expect a minute or two of relay
@@ -252,9 +255,27 @@ after 04:00, and a kernel, wait for the next night.
 The timer isn't `Persistent`: if the box was down at 04:00 it skips that night
 rather than rebooting at a random hour when it comes back.
 
-**Nothing tells you when a nightly run fails.** Check with `./update.sh
---status` from the laptop (it prints the last run's result and a health check).
-A failed run leaves the box on its previous state; the next night retries.
+**A failed step doesn't stop the run.** If apt can't reach a repo, the images still
+update, and the other way round. The run then ends in `RESULT: failed` with every
+problem listed. It doesn't reboot after a failed `full-upgrade`, because a
+half-installed kernel may not boot.
+
+**A container update that breaks the relay is rolled back.** After `up -d`, both
+containers must run, the relay's Tailscale node must be connected, and `auth.` and
+`photos.mehrtens.com` must answer through this box's Traefik, within 3 minutes and
+still so 20 s later. Only a name that answered before the update counts, so a NAS
+outage doesn't cause a rollback. If the relay fails, the run starts the last
+`compose.yaml` and `traefik.yaml` that passed (kept in `/var/lib/vps-relay/good`). If
+that works, it holds the new config back until either file changes in git. To retry it
+sooner, `rm /var/lib/vps-relay/held` and run `./update.sh`. The files in `traefik/`
+aren't rolled back: Traefik applies them by itself as soon as they're pulled.
+
+**Healthchecks.io tells you when a night goes wrong.** `host/vps-relay-check.timer` runs
+`update.sh --check` at 04:30. It waits for a run or reboot to finish, then pings the
+check `vps-relay-update` (cron `30 4 * * *`, America/Chicago, grace 1 hour). It reports
+a failure if tonight's run never happened or had a problem, the relay is unhealthy, or
+any systemd unit has failed. If the box is down or the timer is gone, the missing ping
+alerts. For details, run `./update.sh --status` from the laptop.
 
 What does *not* wait a day or for review: Debian, Docker engine and host
 Tailscale packages come straight from their apt repos. A Docker engine major
@@ -281,7 +302,7 @@ From a repo checkout on your laptop:
 It SSHes to `root@vps-relay` (override with `VPS_HOST=...`) and runs
 `/root/vps-relay/update.sh` there, which: `apt full-upgrade` + autoremove →
 `git pull --ff-only` → `host/install.sh` → `needrestart -r a` →
-`docker compose pull && up -d` → `docker image prune -a` → reboot if `/run/reboot-required` exists or a newer kernel is installed.
+`docker compose pull && up -d`, with rollback → `docker image prune -a` → reboot if `/run/reboot-required` exists or a newer kernel is installed.
 
 **Why it survives the SSH drop.** Admin SSH *is* `tailscaled`, and apt may
 upgrade it. When `tailscaled` restarts, every session drops and anything running

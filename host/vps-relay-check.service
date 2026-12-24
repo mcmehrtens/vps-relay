@@ -1,0 +1,8 @@
+[Unit]
+Description=Tell Healthchecks.io how the nightly vps-relay update went
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/root/vps-relay/update.sh --check

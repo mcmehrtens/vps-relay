@@ -1,0 +1,13 @@
+[Unit]
+Description=Check on the nightly vps-relay update (04:30 America/Chicago)
+
+[Timer]
+# Its own timer, so it also notices when the 04:00 run never started or died, and
+# after a reboot night it sees whether the relay came back.
+OnCalendar=*-*-* 04:30:00 America/Chicago
+AccuracySec=1min
+# Not Persistent: if the box is down, the missing ping raises the alert.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
