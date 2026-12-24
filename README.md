@@ -339,12 +339,16 @@ images in `compose.yaml`, the CI tool images and zizmor version in
   others up.
 - **Major** bumps (Traefik v4, Tailscale v2) open a PR labelled `needs-review`
   and wait for you.
-- **Security fixes** (GitHub and OSV.dev advisories) open a PR labelled
-  `security` that automerges, after the same 1-day wait.
+- **Security fixes** (GitHub and OSV.dev advisories) open their own PR labelled
+  `security`, after the same 1-day wait. It automerges unless it's a major.
 - **An action's existing tag moving to another commit** waits for review. That is
   how tag hijacks look, and the 7-day wait can't catch it (the tag is dated by its
   original release). CI fails on it too: zizmor compares each pin with its version
   comment. Find out why it moved before merging.
+- **An action with a published vulnerability** fails CI on every PR until it's
+  updated (zizmor; Dependabot doesn't alert on SHA-pinned actions). To skip the
+  7-day wait, tick the update in the Dependency Dashboard and run
+  `gh workflow run renovate.yaml`.
 - **You get an email only when a PR needs you.** `reviewers` requests your
   review on every PR that won't merge itself (such as majors), and on an
   automerge PR only if its checks fail (Renovate's default for automerge PRs).
