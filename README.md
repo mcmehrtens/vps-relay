@@ -264,11 +264,16 @@ half-installed kernel may not boot.
 containers must run, the relay's Tailscale node must be connected, and `auth.` and
 `photos.mehrtens.com` must answer through this box's Traefik, within 3 minutes and
 still so 20 s later. Only a name that answered before the update counts, so a NAS
-outage doesn't cause a rollback. If the relay fails, the run starts the last
-`compose.yaml` and `traefik.yaml` that passed (kept in `/var/lib/vps-relay/good`). If
-that works, it holds the new config back until either file changes in git. To retry it
-sooner, `rm /var/lib/vps-relay/held` and run `./update.sh`. The files in `traefik/`
-aren't rolled back: Traefik applies them by itself as soon as they're pulled.
+outage doesn't cause a rollback. (`mcp.` lets only Anthropic in and Minecraft isn't
+HTTPS, so neither is asked.) If the relay fails, the run starts the last config that
+passed. If that works, it holds the new one back until it changes in git. To retry it
+sooner, `rm /var/lib/vps-relay/held` and run `./update.sh`.
+
+**The containers run from a copy of the config**, not from the checkout: each run copies
+`compose.yaml`, `traefik.yaml` and `traefik/` to `/var/lib/vps-relay/configs/<hash>/`. So
+a `git pull` alone changes nothing, `./update.sh` applies it, and any change to these files
+restarts Traefik, which drops open connections. A plain `docker compose up -d` (and so
+`bootstrap.sh`) uses the checkout instead, until the next run.
 
 **Healthchecks.io tells you when a night goes wrong.** `host/vps-relay-check.timer` runs
 `update.sh --check` at 04:30. It waits for a run or reboot to finish, then pings the
@@ -388,7 +393,7 @@ images in `compose.yaml`, the CI tool images and zizmor version in
   included.
 
 CI (`.github/workflows/ci.yml`) is what makes automerge safe: `lint` runs
-shellcheck, actionlint, zizmor and `docker compose config`; `smoke` pulls the
+shellcheck, actionlint, zizmor, Renovate's config validator and `docker compose config`; `smoke` pulls the
 pinned images and boots Traefik with this repo's static + dynamic config, failing
 on any `ERR`. Run the same locally with `scripts/lint.sh` and `scripts/smoke.sh`,
 or enable the pre-push hook once per clone: `git config core.hooksPath .githooks`.
@@ -690,7 +695,7 @@ allowlist here **and** in the NAS `dynamic/mcp.yaml`.
 
 | Action | Effect |
 | - | - |
-| Delete `traefik/mcp.yaml` here (pull on the box) | Public path closes immediately |
+| On the box: `rm /var/lib/vps-relay/configs/*/traefik/mcp.yaml`. Then delete `traefik/mcp.yaml` here too, or the next config change brings it back | Public path closes immediately |
 | Revoke the `claude-mcp` app-specific password at account.apple.com | iCloud access ends immediately |
 | Stop the `icloud-mcp` TrueNAS app | Everything off |
 | Deactivate the `icloud-mcp` application in authentik | No new tokens; existing ones expire within 5 minutes |

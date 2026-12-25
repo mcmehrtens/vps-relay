@@ -38,6 +38,13 @@ run_in ${GITHUB_ACTIONS:+-e GH_TOKEN} -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_
 step "JSON parses"
 git ls-files -z '*.json' | xargs -0 python3 -c 'import json, sys; [json.load(open(f)) for f in sys.argv[1:]]'
 
+# With the image that the renovate workflow runs, so with the version that will read it. Not
+# --strict: that also fails when Renovate would just write an option differently, and so
+# could block the update of Renovate itself.
+step "renovate.json is valid"
+renovate_image=$(sed -n 's/^ *renovate-image: //p' .github/workflows/renovate.yaml)
+run_in --entrypoint renovate-config-validator "${renovate_image:?not found in renovate.yaml}"
+
 step "compose files"
 TS_AUTHKEY_RELAY=dummy docker compose -f compose.yaml config --quiet
 RCON_PASSWORD=dummy docker compose -f mc-temp/compose.yaml config --quiet
