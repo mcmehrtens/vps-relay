@@ -41,7 +41,8 @@ HOST=${VPS_HOST:-root@vps-relay}
 REMOTE_SCRIPT=/root/vps-relay/update.sh
 WAIT_LIMIT=900 # seconds the laptop waits for the box to come back healthy
 
-STATE=/var/lib/vps-relay # good/: the last config that worked; held: one that didn't
+STATE=/var/lib/vps-relay # configs/<id>/: copies of the config; last-good, held: the id
+                         # of the last one that worked, and of one that didn't
 HEALTH_WAIT=180          # seconds the relay gets to come up after an update
 SETTLE=20                # it must still be up this much later
 CHECK=vps-relay-update   # Healthchecks.io check
@@ -264,7 +265,10 @@ stream() {
 
 # Start a run in its own transient unit and return. Used directly by the nightly
 # timer (--spawn) and by start() below.
-spawn() {
+spawn() (
+    # One at a time, or a second start could move the log of the first away.
+    exec 9>"/run/$UNIT.lock"
+    flock 9
     if systemctl is-active --quiet "$UNIT"; then
         echo "an update is already running"
         return 0
@@ -275,7 +279,7 @@ spawn() {
         -p StandardOutput="append:$LOG" -p StandardError="append:$LOG" \
         "$SELF" --run "$@"
     echo "started $UNIT -- it keeps running if this session drops (Ctrl-C only detaches)"
-}
+)
 
 start() {
     spawn "$@"
@@ -284,9 +288,28 @@ start() {
 
 ### Containers: update, and go back if that broke the relay ###
 
-# What a deploy depends on. traefik/ isn't in it: Traefik applies those files by
-# itself as soon as they're pulled.
-config_id() { cat "$DIR/compose.yaml" "$DIR/traefik.yaml" | sha256sum | cut -d' ' -f1; }
+# The containers don't use the checkout but a copy of its config, in a directory named
+# after what's in it. So a pull changes nothing yet, any change makes `up -d` recreate
+# Traefik (it wouldn't for a new traefik.yaml at the same path), and going back is
+# starting the previous copy.
+config_id() {
+    (cd "$DIR" && find compose.yaml traefik.yaml traefik -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) |
+        sha256sum | cut -c1-16
+}
+
+copy_config() {
+    local to=$STATE/configs/$1 new=$STATE/configs/.new
+    if [[ -d $to ]]; then return 0; fi
+    rm -rf "$new"
+    install -d -m 0700 "$STATE/configs" "$new"
+    cp -R "$DIR/compose.yaml" "$DIR/traefik.yaml" "$DIR/traefik" "$new/"
+    mv "$new" "$to"
+}
+
+# compose <config id> <arguments>
+compose() {
+    RELAY_CONFIG=$STATE/configs/$1 docker compose --project-directory "$DIR" -f "$STATE/configs/$1/compose.yaml" "${@:2}"
+}
 
 # Prints the given probes that get no answer; returns non-zero if there are any.
 probe() {
@@ -316,8 +339,9 @@ wait_healthy() {
 why() { paste -sd ';' - <<<"$WHY"; }
 
 deploy() {
-    local id p working=() compose=(docker compose --project-directory "$DIR")
+    local id good p working=()
     id=$(config_id)
+    good=$(cat "$STATE/last-good" 2>/dev/null || true)
     if [[ $id == "$(cat "$STATE/held" 2>/dev/null)" ]]; then
         problem "held back: this config broke the relay on $(date -r "$STATE/held" '+%F'), so the previous one keeps running until the config changes (to retry it: rm $STATE/held)"
         wait_healthy || problem "relay unhealthy: $(why)"
@@ -329,33 +353,31 @@ deploy() {
         if probe "$p" >/dev/null; then working+=("$p"); fi
     done
 
+    copy_config "$id"
     # Images are pinned by digest, so one that's here already needs no registry.
-    if ! "${compose[@]}" pull --policy missing; then
+    if ! compose "$id" pull --policy missing; then
         problem "docker compose pull failed; the running containers are unchanged"
         return 0
     fi
-    if ! "${compose[@]}" up -d; then
+    if ! compose "$id" up -d; then
         WHY="docker compose up failed"
     elif wait_healthy "${working[@]}"; then
         log "relay healthy"
-        # Keep this config for a rollback, with the copy's own traefik.yaml.
-        install -d -m 0700 "$STATE/good"
-        sed "s#\./traefik\.yaml:#$STATE/good/traefik.yaml:#" "$DIR/compose.yaml" >"$STATE/good/compose.yaml"
-        cp "$DIR/traefik.yaml" "$STATE/good/traefik.yaml"
-        echo "$id" >"$STATE/good/id"
+        echo "$id" >"$STATE/last-good"
         rm -f "$STATE/held"
+        find "$STATE/configs" -mindepth 1 -maxdepth 1 ! -name "$id" -exec rm -rf {} +
         log "prune images not used by a container (old pinned versions)"
         docker image prune -af || problem "docker image prune failed"
         return 0
     fi
 
     problem "relay broken after the container update: $(why)"
-    if [[ ! -f $STATE/good/id || $(cat "$STATE/good/id") == "$id" ]]; then
+    if [[ -z $good || $good == "$id" || ! -d $STATE/configs/$good ]]; then
         log "no rollback: there is no earlier config that worked"
         return 0
     fi
     log "rolling back to the last config that worked"
-    if ! "${compose[@]}" -f "$STATE/good/compose.yaml" up -d; then
+    if ! compose "$good" up -d; then
         problem "ROLLBACK FAILED: docker compose up failed"
     elif ! wait_healthy "${working[@]}"; then
         # Then the new config wasn't to blame, so don't hold it back.

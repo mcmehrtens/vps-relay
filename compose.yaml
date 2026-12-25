@@ -12,8 +12,9 @@ services:
       - "443:443"
       - "25565:25565"
     volumes:
-      - ./traefik.yaml:/etc/traefik/traefik.yaml:ro
-      - ./traefik:/etc/traefik/dynamic:ro
+      # update.sh sets RELAY_CONFIG to its copy of these files (see "rolled back" in the README).
+      - ${RELAY_CONFIG:-.}/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ${RELAY_CONFIG:-.}/traefik:/etc/traefik/dynamic:ro
     read_only: true
     tmpfs:
       - /tmp
