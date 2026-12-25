@@ -11,13 +11,17 @@
 #   2. git pull --ff-only, then converge host config (host/install.sh)
 #   3. needrestart: restart services still using replaced libraries (skipped
 #      when this run is about to reboot anyway)
-#   4. docker compose pull + up -d (pinned image bumps), prune old images
+#   4. docker compose pull + up -d (pinned image bumps); if the relay stops
+#      working, go back to the last config that worked; prune old images
 #   5. reboot if a newer kernel / reboot-required is pending (unless --no-reboot)
+# A step that fails doesn't stop the ones after it, but the run then ends in
+# "RESULT: failed", with each problem listed in the log.
 #
 # The same run also happens unattended every night at 04:00 America/Chicago:
 # host/vps-relay-autoupdate.timer pulls the repo, then calls `update.sh
 # --spawn`, which starts the run in the background. --status and --follow work
-# for those runs too.
+# for those runs too. At 04:30, host/vps-relay-check.timer calls `update.sh
+# --check`, which tells Healthchecks.io how the night went.
 #
 # Why it's shaped like this: admin access is Tailscale SSH, served by the very
 # tailscaled that apt may upgrade. Restarting tailscaled drops every SSH session
@@ -36,6 +40,16 @@ LOG=/var/log/vps-relay-update.log
 HOST=${VPS_HOST:-root@vps-relay}
 REMOTE_SCRIPT=/root/vps-relay/update.sh
 WAIT_LIMIT=900 # seconds the laptop waits for the box to come back healthy
+
+STATE=/var/lib/vps-relay # good/: the last config that worked; held: one that didn't
+HEALTH_WAIT=180          # seconds the relay gets to come up after an update
+SETTLE=20                # it must still be up this much later
+CHECK=vps-relay-update   # Healthchecks.io check
+CHECK_WAIT=1200          # seconds --check waits for a run or reboot to finish
+
+# Asked through this box's own Traefik, so an answer proves that Traefik, the
+# tailnet and the NAS all work.
+PROBES=("auth.mehrtens.com/-/health/live/" "photos.mehrtens.com/api/server/ping")
 
 # --status exit codes (box side)
 ST_OK=0 ST_FAILED=1 ST_RUNNING=3 ST_NOT_READY=4
@@ -97,6 +111,13 @@ client() {
 ### Box side ###
 log() { echo "==> [$(date '+%F %T')] $*"; }
 
+# A step failed: the run goes on, but ends in "RESULT: failed".
+PROBLEMS=0
+problem() {
+    PROBLEMS=$((PROBLEMS + 1))
+    echo "==> PROBLEM: $*"
+}
+
 reboot_needed() {
     [[ -e /run/reboot-required ]] && return 0
     local newest
@@ -145,6 +166,7 @@ status() {
 
     local result problems
     result=$(grep '^==> RESULT: ' "$LOG" | tail -n1 || true)
+    problems=$(sed -n 's/^==> PROBLEM: /  - /p' "$LOG")
     case $result in
         *"RESULT: ok"*) ;;
         *"RESULT: reboot"*)
@@ -152,9 +174,15 @@ status() {
                 echo "--- rebooting ---"
                 return "$ST_NOT_READY"
             fi
+            if [[ -n $problems ]]; then
+                echo "update had problems (and rebooted) -- full log: $LOG"
+                echo "$problems"
+                return "$ST_FAILED"
+            fi
             ;;
         *"RESULT: failed"*)
             echo "update FAILED -- full log: $LOG (previous run: $LOG.prev)"
+            [[ -n $problems ]] && echo "$problems"
             return "$ST_FAILED"
             ;;
         *)
@@ -178,6 +206,45 @@ status() {
     echo "update OK, relay healthy."
     summary
     return "$ST_OK"
+}
+
+# Tell Healthchecks.io how the night went: checkin <0 = fine> <text>. A ping that
+# can't be sent needs no handling: the check alerts when pings stop.
+checkin() {
+    local key url
+    key=$(sed -n 's/^HEALTHCHECKS_PING_KEY=//p' "$DIR/.env" 2>/dev/null | tail -n1)
+    if [[ -z $key ]]; then
+        echo "no ping sent: HEALTHCHECKS_PING_KEY isn't set in $DIR/.env"
+        return 0
+    fi
+    url=https://hc-ping.com/$key/$CHECK
+    if [[ $1 -ne 0 ]]; then url+=/fail; fi
+    curl -fsS -m 10 --retry 5 -o /dev/null --data-raw "$2" "$url" ||
+        echo "WARNING: could not ping the Healthchecks.io check $CHECK"
+}
+
+# 04:30 timer: did tonight's run happen, did it work, and is the relay up now?
+# Always exits 0, or this unit itself would count as a failed one from then on.
+check() {
+    local out rc deadline=$((SECONDS + CHECK_WAIT))
+    while :; do
+        rc=0
+        out=$(
+            summary() { :; } # versions and containers are of no use in an alert
+            status
+        ) || rc=$?
+        [[ $rc -eq $ST_RUNNING || $rc -eq $ST_NOT_READY ]] || break
+        [[ $SECONDS -lt $deadline ]] || break
+        sleep 30
+    done
+    # A warning is a failed systemd unit.
+    if grep -q '^WARNING' <<<"$out"; then rc=1; fi
+    if [[ -f $LOG && $(($(date +%s) - $(stat -c %Y "$LOG"))) -gt 3600 ]]; then
+        out="tonight's update never ran: the last one was at $(date -r "$LOG" '+%F %T')"$'\n'"$out"
+        rc=1
+    fi
+    echo "$out"
+    checkin "$rc" "$out"
 }
 
 # Stream the log until the run ends. Ctrl-C exits 130 (= detach).
@@ -215,8 +282,92 @@ start() {
     stream
 }
 
+### Containers: update, and go back if that broke the relay ###
+
+# What a deploy depends on. traefik/ isn't in it: Traefik applies those files by
+# itself as soon as they're pulled.
+config_id() { cat "$DIR/compose.yaml" "$DIR/traefik.yaml" | sha256sum | cut -d' ' -f1; }
+
+# Prints the given probes that get no answer; returns non-zero if there are any.
+probe() {
+    local p bad=0
+    for p in "$@"; do
+        if ! curl -fsS -m 10 -o /dev/null --resolve "${p%%/*}:443:127.0.0.1" "https://$p" 2>/dev/null; then
+            echo "${p%%/*} doesn't answer through the relay"
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
+# Healthy, answering the given probes, and still so $SETTLE later. $WHY says what's wrong.
+wait_healthy() {
+    local deadline=$((SECONDS + HEALTH_WAIT))
+    while :; do
+        if WHY=$(health && probe "$@"); then
+            sleep "$SETTLE"
+            if WHY=$(health && probe "$@"); then return 0; fi
+        fi
+        [[ $SECONDS -lt $deadline ]] || return 1
+        sleep 10
+    done
+}
+
+why() { paste -sd ';' - <<<"$WHY"; }
+
+deploy() {
+    local id p working=() compose=(docker compose --project-directory "$DIR")
+    id=$(config_id)
+    if [[ $id == "$(cat "$STATE/held" 2>/dev/null)" ]]; then
+        problem "held back: this config broke the relay on $(date -r "$STATE/held" '+%F'), so the previous one keeps running until the config changes (to retry it: rm $STATE/held)"
+        wait_healthy || problem "relay unhealthy: $(why)"
+        return 0
+    fi
+
+    # Only what works now can show that the update broke something: the NAS may be down.
+    for p in "${PROBES[@]}"; do
+        if probe "$p" >/dev/null; then working+=("$p"); fi
+    done
+
+    # Images are pinned by digest, so one that's here already needs no registry.
+    if ! "${compose[@]}" pull --policy missing; then
+        problem "docker compose pull failed; the running containers are unchanged"
+        return 0
+    fi
+    if ! "${compose[@]}" up -d; then
+        WHY="docker compose up failed"
+    elif wait_healthy "${working[@]}"; then
+        log "relay healthy"
+        # Keep this config for a rollback, with the copy's own traefik.yaml.
+        install -d -m 0700 "$STATE/good"
+        sed "s#\./traefik\.yaml:#$STATE/good/traefik.yaml:#" "$DIR/compose.yaml" >"$STATE/good/compose.yaml"
+        cp "$DIR/traefik.yaml" "$STATE/good/traefik.yaml"
+        echo "$id" >"$STATE/good/id"
+        rm -f "$STATE/held"
+        log "prune images not used by a container (old pinned versions)"
+        docker image prune -af || problem "docker image prune failed"
+        return 0
+    fi
+
+    problem "relay broken after the container update: $(why)"
+    if [[ ! -f $STATE/good/id || $(cat "$STATE/good/id") == "$id" ]]; then
+        log "no rollback: there is no earlier config that worked"
+        return 0
+    fi
+    log "rolling back to the last config that worked"
+    if ! "${compose[@]}" -f "$STATE/good/compose.yaml" up -d; then
+        problem "ROLLBACK FAILED: docker compose up failed"
+    elif ! wait_healthy "${working[@]}"; then
+        # Then the new config wasn't to blame, so don't hold it back.
+        problem "rolled back, but STILL broken: $(why)"
+    else
+        echo "$id" >"$STATE/held"
+        problem "rolled back to the previous config, which works; the new one is held back until it changes"
+    fi
+}
+
 run() {
-    local reboot=1 arg
+    local reboot=1 apt_ok=1 arg
     for arg in "$@"; do
         if [[ $arg == --no-reboot ]]; then reboot=0; fi
     done
@@ -227,31 +378,39 @@ run() {
         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
     log "apt update"
-    "${apt[@]}" update
+    # Error-Mode: by default an unreachable repo is only a warning, and its updates
+    # are silently missing.
+    apt+=(-o APT::Update::Error-Mode=any)
+    "${apt[@]}" update || { sleep 60; "${apt[@]}" update; } || problem "apt update failed"
     log "apt full-upgrade (Debian, Docker engine, host Tailscale -- SSH may drop here)"
-    "${apt[@]}" full-upgrade
-    log "apt autoremove"
-    "${apt[@]}" autoremove --purge
-    "${apt[@]}" autoclean
+    if "${apt[@]}" full-upgrade; then
+        log "apt autoremove"
+        { "${apt[@]}" autoremove --purge && "${apt[@]}" autoclean; } || problem "apt autoremove failed"
+    else
+        apt_ok=0
+        problem "apt full-upgrade failed"
+    fi
 
     log "git pull"
-    if ! git -C "$DIR" pull --ff-only; then
-        log "WARNING: git pull failed -- continuing with the current checkout"
+    git -C "$DIR" pull --ff-only || problem "git pull failed; used the current checkout"
+    log "converge host config (nightly timers, needrestart)"
+    "$DIR/host/install.sh" || problem "host/install.sh failed"
+
+    # A half-installed kernel may not boot.
+    if [[ $apt_ok -eq 0 && $reboot -eq 1 ]]; then
+        reboot=0
+        log "no reboot tonight, because the upgrade failed"
     fi
-    log "converge host config (nightly timer, needrestart)"
-    "$DIR/host/install.sh"
 
     if [[ $reboot -eq 1 ]] && reboot_needed; then
         log "needrestart skipped: this run reboots at the end"
     else
         log "needrestart: restart services using replaced libraries (tailscaled restart drops SSH)"
-        needrestart -r a || log "WARNING: needrestart failed (exit $?) -- continuing"
+        needrestart -r a || problem "needrestart failed"
     fi
 
     log "docker compose pull + up"
-    (cd "$DIR" && docker compose pull && docker compose up -d)
-    log "prune images not used by a container (old pinned versions)"
-    docker image prune -af
+    deploy
 
     if reboot_needed; then
         if [[ $reboot -eq 1 ]]; then
@@ -261,9 +420,14 @@ run() {
             systemctl reboot
             exit 0
         fi
-        log "NOTE: reboot required but --no-reboot given; run 'systemctl reboot' when convenient"
+        log "NOTE: a reboot is pending; run 'systemctl reboot' when convenient"
     fi
     log "done"
+    if [[ $PROBLEMS -gt 0 ]]; then
+        echo "==> RESULT: failed ($PROBLEMS problems)"
+        trap - EXIT
+        exit 1
+    fi
     echo "==> RESULT: ok"
 }
 
@@ -295,6 +459,7 @@ case $cmd in
     --start-stream) start "$@" ;; # laptop-side helpers
     --stream) stream ;;
     --status) status ;;
+    --check) check ;; # 04:30 timer
     --follow | --attach | -f) stream; status ;;
     "") start; status ;;
     --no-reboot) start --no-reboot; status ;;
