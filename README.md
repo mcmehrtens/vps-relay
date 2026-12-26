@@ -92,13 +92,15 @@ raw TCP), so a compromised relay holds no keys and can read no traffic. On the
 NAS side, `:8443`–`:8445` are dedicated Traefik entrypoints that each serve
 **one app only** (entrypoint scoping), so even a forged-SNI request can't reach
 `watch`/the dashboard — a second, independent layer beneath the ACL. authentik
-adds a third guard: its **public** router 403s `/if/admin` (the admin UI is
-reachable only over the tailnet/LAN). The PROXY-protocol parse on the NAS side
+adds a third guard: its **public** router 403s `/if/admin` and the API paths that can
+change code (reachable only over the tailnet/LAN). The PROXY-protocol parse on the NAS side
 trusts loopback only (`127.0.0.1`), which is safe because `:8444`/`:8445` are
 reachable solely via `serve` over loopback — never widen it, and never enable PROXY parsing
 on the VPS's public `:443` (the VPS only *emits*; parsing there would allow IP
 forgery). The host's `sshd` is purged; admin is Tailscale SSH (`tag:vps-admin`)
-only, with LISH as break-glass.
+only, with LISH as break-glass. The containers are locked down too: Traefik runs as a
+non-root user without capabilities, and Tailscale has only the two it needs.
+`scripts/check-hardening.py` (part of `lint.sh`) fails when a service loses a setting.
 
 **Repo contents**
 

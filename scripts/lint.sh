@@ -49,4 +49,7 @@ step "compose files"
 TS_AUTHKEY_RELAY=dummy docker compose -f compose.yaml config --quiet
 RCON_PASSWORD=dummy docker compose -f mc-temp/compose.yaml config --quiet
 
+step "compose hardening"
+TS_AUTHKEY_RELAY=dummy RCON_PASSWORD=dummy scripts/check-hardening.py compose.yaml mc-temp/compose.yaml
+
 printf '\nAll lint checks passed.\n'
