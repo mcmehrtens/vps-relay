@@ -18,8 +18,18 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    mem_limit: 384m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-file: "3"
+        max-size: 10m
     restart: unless-stopped
 
   tailscale-relay:
@@ -28,8 +38,26 @@ services:
     network_mode: service:traefik
     depends_on:
       - traefik
+    # Kernel networking (TS_USERSPACE=false), because Traefik dials the tailnet: that takes
+    # NET_ADMIN for the tunnel and NET_RAW for iptables.
+    cap_drop:
+      - ALL
     cap_add:
       - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run
+    mem_limit: 256m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-file: "3"
+        max-size: 10m
     devices:
       - /dev/net/tun:/dev/net/tun
     environment:
