@@ -2,12 +2,25 @@ services:
   minecraft:
     image: itzg/minecraft-server:2026.12.0-java25@sha256:a24eddcd8030a3d1debf24ab0a569203838481abf77bcf8225c9ee4254b066b1
     container_name: minecraft
+    # The NAS's UID/GID, so the world round-trips home with ownership intact
+    user: "3009:3009"
+    read_only: true
+    tmpfs:
+      # Java unpacks native libraries here and runs them.
+      - /tmp:exec
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-file: "3"
+        max-size: 10m
     environment:
       - EULA=TRUE
       - TZ=America/Chicago
-      # Keep the NAS UID/GID so the world round-trips home with ownership intact
-      - UID=3009
-      - GID=3009
       - TYPE=PAPER
       # Pinned to the exact NAS versions — no world upgrades while it's away
       - VERSION=26.2
@@ -38,12 +51,25 @@ services:
       - ./data:/data
     mem_limit: 6500m
     restart: unless-stopped
-    stdin_open: true
-    tty: true
 
   backup:
     image: itzg/mc-backup:2026.12.3@sha256:2ab7e6fc9565ad99df4ab6fac512211188ac055c3d136c781ed30567b1e41ae6
     container_name: mc-backup
+    user: "3009:3009"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-file: "3"
+        max-size: 10m
     depends_on:
       - minecraft
     environment:
