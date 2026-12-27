@@ -53,8 +53,8 @@ break-glass. RCON is never published; use `docker exec minecraft rcon-cli`.
   the NAS: Paper refuses to open a world that a newer build has touched.
 - Stop the minecraft container; archive `/mnt/tank/apps/minecraft/data`
   (tar, so ownership survives); copy the archive to the Mac.
-- Capture `RCON_PASSWORD` from `/mnt/tank/apps/minecraft/.env` (optional — a
-  fresh value works too; RCON is internal-only).
+- Pick any `RCON_PASSWORD` (`openssl rand -hex 16`). Only the backup container
+  uses it; RCON is internal-only.
 
 ### 1. Cloud Firewall `mc-fw` (create once)
 
@@ -85,7 +85,8 @@ rsync -av --progress ~/tmp/minecraft-data.tar.xz root@mc-temp:/root/vps-relay/mc
 ssh root@mc-temp
   cd /root/vps-relay/mc-temp
   tar -xJpf minecraft-data.tar.xz    # archive carries the data/ prefix → extracts into place
-  chown -R 3009:3009 data            # tar-as-root already preserved this; belt & suspenders
+  chown -R 3009:3009 data            # both containers run as 3009, so this must be right
+  install -d -o 3009 -g 3009 backups # or Docker creates it as root and backups fail
   docker compose up -d
   docker compose logs -f minecraft   # wait for "Done"
 ```
