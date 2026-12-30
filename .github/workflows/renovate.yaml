@@ -92,7 +92,7 @@ jobs:
           # Without this the action runs whatever `renovate:45` points to that minute, with
           # a token that can write to this repo. Renovate updates the pin once a version is
           # 7 days old. From Docker Hub because ghcr.io gives Renovate no release dates.
-          renovate-image: docker.io/renovate/renovate:45.49.1@sha256:b7a5489eed2c3db651fbbd34d01595831e48e81226e1d58c8882d26d67fd0f8c
+          renovate-image: docker.io/renovate/renovate:45.49.9@sha256:34ebc93c3327b7828fcf63664a5ca040c03cb32d97d49c6093716f862915735f
         env:
           LOG_LEVEL: ${{ inputs.logLevel || 'info' }}
           RENOVATE_REPOSITORIES: ${{ github.repository }}
